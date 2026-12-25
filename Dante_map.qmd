@@ -1,0 +1,500 @@
+---
+title: "Dante Map"
+format:
+  html:
+    toc: true
+    toc-float: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    self-contained: true
+    knitr:
+      opts_chunk:
+        warning: false
+        message: false
+---
+
+## Importing File
+
+```{r}
+library(sf)
+library(readxl)
+library(tidygeocoder)
+library(tidyverse)
+library(mapview)
+library(mapboxapi)
+library(RColorBrewer)
+library(leaflet)
+library(base64enc)
+
+mapviewOptions(basemaps = c("Esri.WorldGrayCanvas","Stadia.AlidadeSmoothDark","OpenStreetMap", "Esri.WorldImagery", "OpenTopoMap"))
+```
+
+
+```{r}
+setwd("C:/Users/brave/OneDrive/Desktop/Dante Project")
+
+
+hell_data <- read_xlsx("Dante_map_hell_more_houses.xlsx")
+
+hell_data
+```
+## City Level Data
+
+```{r}
+hell_data_cleaned <- hell_data |>
+  mutate(
+    `Modern Place` = case_when(
+      Origin == "Camelot" ~ "Carlisle, England, UK",
+      Origin == "Panonia" ~ "Budapest, Hungary",
+      Origin == "Kerioth" ~ "Hebron, Palestine",
+      Origin == "Ioulis" ~ "Kea, Greece",
+      Origin == "Afshana" ~ "Bukhara, Uzbekistan",
+      Origin == "Themiscyra" ~ "Terme, Turkey",
+      Origin == "Miletus" ~ "Didim, Turkey",
+      Origin == "Clazomenae" ~ "Urla, Turkey",
+      Origin == "Ephesus" ~ "Selcuk, Turkey",
+      Origin == "Anazarbus" ~ "Adana Province, Turkey",
+      .default = `Modern Place`
+    )
+  )
+```
+
+
+```{r}
+hell_geocoded <- hell_data_cleaned |> 
+  geocode(address = `Modern Place`, method = "osm", full_results = TRUE)
+```
+
+
+```{r}
+hell_geocoded |>
+  filter(is.na(lat))
+
+```
+
+```{r}
+hell_sf_city <- hell_geocoded |>
+  select(c(Name, Canticle, Placement, Subdivision, Century, `Modern Place`, long, lat)) |>
+  st_as_sf(coords = c("long", "lat"), crs = st_crs("EPSG:4326"))
+
+```
+
+
+```{r}
+#hell_sf_city |>
+#  mapview()
+```
+
+### Map showing souls by city
+
+```{r}
+hell_city_grouped <- hell_sf_city |>
+  group_by(geometry, `Modern Place`) |>
+  summarise(n = n())
+
+hell_city_grouped |>
+  mapview(cex = "n", color = "black", col.regions = "red")
+```
+
+
+## More Local Data
+
+
+
+```{r}
+hell_local_geocoded <- hell_data_cleaned |> 
+  geocode(address = `More Specific Modern Place`, method = "osm", full_results = TRUE)
+```
+
+
+```{r}
+hell_local_geocoded |>
+  filter(is.na(lat)) |>
+  select(Name, Origin, `More Specific Location`, `More Specific Modern Place`, lat, long)
+
+```
+
+```{r}
+hell_local_geocoded_clean <- hell_local_geocoded |>
+  mutate(
+    lat = case_when(
+      Name == "Cleopatra" ~ 31.2067,
+      Name == "Ottaviano degli Ubaldini" ~ 44.0354722222,
+      Name == "Andrea de' Mozzi" ~ 43.765,
+      Name == "Mosca dei Lamberti" ~ 43.770,
+      Name == "Mahomet" ~ 21.425,
+      Name == "Ali ibn Abi Talib" ~ 21.4225,
+      Name == "Reginaldo Scrovegni" ~ 45.4119444444, 
+      Name == "Giovanni di Buiamonte" ~ 43.7689222222,
+      .default = lat
+    ),
+    long = case_when(
+      Name == "Cleopatra" ~ 29.900,
+      Name == "Ottaviano degli Ubaldini" ~ 11.3491388889,
+      Name == "Andrea de' Mozzi" ~ 11.258,
+      Name == "Mosca dei Lamberti" ~ 11.254,
+      Name == "Mahomet" ~ 39.83,
+      Name == "Ali ibn Abi Talib" ~ 39.8261111111,
+      Name == "Reginaldo Scrovegni" ~ 11.8794444444, 
+      Name == "Giovanni di Buiamonte" ~ 11.2564388889,
+      .default = long
+    )
+  )
+```
+
+
+```{r}
+hell_local_geocoded_clean |>
+  filter(is.na(lat)) |>
+  select(Name, Origin, `More Specific Location`, `More Specific Modern Place`, lat, long)
+
+```
+
+```{r}
+hell_sf_local <- hell_local_geocoded_clean |>
+  select(c(Name, Canticle, Placement, Subdivision, Century, `Modern Place`, `Clergy/Laymen`, Rank, Faction, long, lat)) |>
+  st_as_sf(coords = c("long", "lat"), crs = st_crs("EPSG:4326"))
+
+```
+
+
+```{r}
+#hell_sf_local |>
+#  mapview()
+```
+
+### Map Showing Overlapping Addresses
+
+```{r}
+hell_local_grouped <- hell_sf_local |>
+  group_by(geometry) |>
+  summarise(n = n())
+
+hell_local_grouped |>
+  mapview(cex = "n")
+```
+
+
+
+## Adding specifics
+
+```{r}
+
+ hell_sf_local |>
+  mapview(
+    zcol = "Placement",
+    col.regions = colorRampPalette(brewer.pal(9, "Reds"))(9)
+  )
+
+```
+
+## Jittering points for clarity
+
+```{r}
+
+hell_sf_jitter <- hell_sf_local |>
+  mutate(dup_geom = duplicated(geometry) | duplicated(geometry, fromLast = TRUE))
+
+
+hell_sf_jitter <- bind_rows(
+  hell_sf_jitter |> filter(!dup_geom),
+  hell_sf_jitter |> filter(dup_geom) |> st_jitter(amount = 0.0005)
+) |>
+  select(-dup_geom)
+```
+
+```{r}
+
+#  hell_sf_jitter |>
+#  mapview(
+#    zcol = "Placement",
+#    col.regions = colorRampPalette(brewer.pal(9, "Reds"))(9),
+#    label = "Name"
+#  )
+```
+
+
+
+## Leaflet With more detail
+
+
+
+
+### Interactive Leaflet Map Set Up
+
+```{r}
+# --- 1. Color palette (same Reds ramp as your last mapview plot) ---
+n_placement <- length(unique(hell_sf_jitter$Placement))
+
+placement_colors <- colorRampPalette(brewer.pal(9, "Reds"))(n_placement)
+
+pal <- colorFactor(
+  palette = placement_colors,
+  domain  = hell_sf_jitter$Placement
+)
+```
+
+```{r}
+# --- 2. Build a small SVG icon (shape + color) for each point ---
+make_svg_icon <- function(color, shape, size = 14, fill_opacity = 0.7) {
+  half <- size / 2
+  svg <- if (shape == "square") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <rect x="1" y="1" width="%2$d" height="%2$d" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, size - 2, color, fill_opacity)
+  } else if (shape == "circle") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <circle cx="%2$s" cy="%2$s" r="%3$s" fill="%4$s" fill-opacity="%5$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, half - 1, color, fill_opacity)
+  } else {
+    # triangle = default/fallback shape
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <polygon points="%2$s,1 %1$s,%1$s 1,%1$s" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, color, fill_opacity)
+  }
+  paste0("data:image/svg+xml;base64,", base64encode(charToRaw(svg)))
+}
+
+hell_leaflet <- hell_sf_jitter |>
+  mutate(
+    point_color = pal(Placement),
+    point_shape = case_when(
+      `Clergy/Laymen` == "Clergy" ~ "square",
+      `Clergy/Laymen` == "Layman" ~ "circle",     # fixed: was "Laymen"
+      .default = "triangle"
+    ),
+    icon_url = map2_chr(point_color, point_shape, make_svg_icon),
+
+    # Three separate grouping schemes for the three toggle sets
+    group_placement = as.character(Placement),
+    group_clergy = case_when(
+      `Clergy/Laymen` == "Clergy" ~ "Clergy",
+      `Clergy/Laymen` == "Layman" ~ "Layman",
+      .default = "Other"
+    ),
+    group_faction = case_when(
+      Faction == "Guelph"     ~ "Guelph",
+      Faction == "Black Guelph" ~ "Guelph",
+      Faction == "White Guelph" ~ "Guelph",
+      Faction == "Ghibelline" ~ "Ghibelline",
+      .default = "Other"
+    ),
+
+    popup_html = sprintf(
+      "<strong>%s</strong><br>
+       <b>Canticle:</b> %s<br>
+       <b>Placement:</b> %s<br>
+       <b>Subdivision:</b> %s<br>
+       <b>Century:</b> %s<br>
+       <b>Modern Place:</b> %s<br>
+       <b>Clergy/Laymen:</b> %s<br>
+       <b>Rank:</b> %s<br>
+       <b>Faction:</b> %s",
+      Name, Canticle, Placement, Subdivision, Century,
+      `Modern Place`, `Clergy/Laymen`, Rank, Faction
+    )
+  )
+
+icon_size <- 14
+
+icon_set <- icons(
+  iconUrl     = hell_leaflet$icon_url,
+  iconWidth   = icon_size,
+  iconHeight  = icon_size,
+  iconAnchorX = icon_size / 2,
+  iconAnchorY = icon_size / 2
+)
+```
+
+```{r}
+# --- Shape legend (used by Map 2, Map 3, and the tabset versions) ---
+shape_legend_html <- "
+<div style='background: white; padding: 6px 10px; border-radius: 4px; font-size: 13px; line-height: 1.6;'>
+  <strong>Shape</strong><br>
+  <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+  <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+  <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+</div>"
+```
+
+```{r}
+# --- 3. Build the map ---
+## Map 1: toggle by Placement, with combined color + shape legend
+
+placement_levels <- sort(unique(hell_leaflet$group_placement))
+
+# Build the color legend rows to match the Placement palette
+placement_legend_rows <- paste(
+  sprintf(
+    "<i style='background:%s; width:12px; height:12px; display:inline-block; margin-right:6px; border:1px solid black;'></i>%s",
+    pal(placement_levels), placement_levels
+  ),
+  collapse = "<br>"
+)
+
+combined_legend_html <- sprintf("
+<div style='background: white; padding: 8px 12px; border-radius: 4px; font-size: 13px; line-height: 1.6; display: flex; gap: 20px;'>
+  <div>
+    <strong>Placement</strong><br>
+    %s
+  </div>
+  <div>
+    <strong>Shape</strong><br>
+    <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+    <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+    <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+  </div>
+</div>", placement_legend_rows)
+
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_placement
+#  ) |>
+#  addControl(html = combined_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = placement_levels,
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_clergy
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_faction
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+
+
+
+
+
+## Interactive Map
+
+:::{.panel-tabset}
+
+### Placement
+
+```{r}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_placement
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomright") |>
+  addLayersControl(
+    overlayGroups = placement_levels,
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Clergy / Layman
+
+```{r}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_clergy
+  ) |>
+  addLegend(
+    pal      = pal,
+    values   = ~Placement,
+    title    = "Placement",
+    position = "bottomright"
+  ) |>
+  addControl(html = shape_legend_html, position = "bottomright") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Faction
+
+```{r}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_faction
+  ) |>
+  addLegend(
+    pal      = pal,
+    values   = ~Placement,
+    title    = "Placement",
+    position = "bottomright"
+  ) |>
+  addControl(html = shape_legend_html, position = "bottomright") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Data Table
+
+```{r}
+library(DT)
+
+hell_sf_jitter |>
+  st_drop_geometry() |>
+  datatable(
+    options = list(pageLength = 15, scrollX = TRUE),
+    filter  = "top",
+    rownames = FALSE
+  )
+```
+
+:::

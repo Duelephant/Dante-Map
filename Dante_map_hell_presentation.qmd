@@ -1,0 +1,487 @@
+---
+title: "Dante Map"
+format:
+  html:
+    toc: true
+    toc-float: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    self-contained: true
+    knitr:
+      opts_chunk:
+        warning: false
+        message: false
+        results: hide
+        echo: false
+---
+
+# Introduction
+
+This past summer after spending many years circling around Dante’s great masterpiece I decided that it was finally time for me to read the Divine Comedy. A number of times in the process of reading through the text, I tried to search up a comprehensive list of the many people Dante mentions in his text. Due to either my lack of skill in searching through the endless woods of Dante scholarship, or to a true gap I had discovered, I was unable to find such a list. I did find a few places presenting supposed lists, but I found all of these lacking. Most often these would be study guide websites presenting supposed lists of “all the characters in the Divine Comedy” or something to that effect. These lists at worst only include figures Dante explicitly talks to, while omitting the many he and his interlocutors list, and at best include in addition to those a small list of prominent souls, demons, angels, etc. which these study guides deem to be of particular importance to a modern student. Additionally, perhaps due to my personal love of spreadsheets and tables as useful ways to compact information, it was unfortunate that all these lists failed to make it easy to simply identify the figures’ placements in the afterlife, origins, time periods, and other perhaps useful pieces of information about them. It is this gap that I decided to try to rectify myself. The rudimentary GIS techniques I had learned recently for an unrelated academic interest inspired me to add onto this list a map of the origins of all of these figures.
+
+I will start by saying that I do not claim to be a scholar of Dante. Most of the sources for what I have found here are either directly from John Ciardi’s translation and commentary of Dante, Dartmouth’s Dantelab project, University of Texas Austin’s Dante World project, or from Wikipedia or Trecanni entries of the figures, their families, their cities, and anything else I found relevant. Specifically when it came to the places of origin of Florentines, I also was helped by Feel Florence’s documentation of the famous plaques which pepper Florence identifying where many of the figures Dante mentioned once lived and died. As such I must clarify my disclaimer that most of my sources were secondary or tertiary. This survey by no means reaches the standards of scholarship that would be expected in an academic paper and as such I ask for forgiveness for any mistakes and ask any reader who wishes to add to this project to reach out and offer help. I would be overjoyed to improve any part of this project.
+
+It is here that I also admit the impatience present in my publishing this project at this time. I have only completed the first third of what I eventually hope to complete. The figures listed here are only those which Dante places in his hell. This list however does not limit itself solely to the Inferno itself. In one passage in Canto 22 of Paradiso, Dante appends the list of souls in Limbo, and this addition is also included within the maps and tables below.
+
+## Methodology
+
+The initial source of all the information below was, as I mentioned, John Ciardi’s translation and commentary of the Divine Comedy. I have listed every name as Dante wrote it, as translated by Ciardi. Additionally, I included figures Dante describes but does not name, if Ciradi’s commentary further elucidated who they were. I also included any specific even unnamed individuals mentioned (such as the unnamed Florentine suicide and the unnamed Luccan senator) but omittedcrowds that Dante describes without identifying individuals. On a few occasions I turned to the Dante Lab to elucidate a few individuals I could not find in Ciardi.
+
+For each of the individuals I identified, I then searched them up (most often on Wikipedia or Treccani) to try to find where they were born and lived. When I couldn’t find where they lived I would often default to where their families lived, or where they were most famous. Here is also where I would try to identify whether they were members of the clergy, as well as their rank and faction.
+
+As much as I identified myself as a lover of tables and spreadsheets, admittedly they are limiting. As in any text, there are strange edge cases which don’t perfectly fit the well organized data. This means that I was forced to sometimes make decisions as to which century to describe someone as being active in when they were split centuries, what faction to put someone in when they changed factions, etc. etc. It is this oversimplification that is part of my earlier point about not being a scholar and this map not being reliable for research purposes.
+
+Another problem worth noting was that initially for the origin I identified only the city that a given figure was born in, but given the fact that overlapping points are not the most informative on a map, I then tried to research for as many figures as I could more specific locations they would be associated with in their cities. This is most prominent in Florence which has over twenty souls in hell mentioned by Dante (himself a Florentine). Even after this research there were 6 Florentines I could not identify a home in. Additionally there were some Florentines from the same family and thus from the same home, most prominently the Cavalcanti who appear in the Inferno three separate times. In order to resolve this problem, I have been forced to sacrifice accuracy for clarity and randomly jitter the locations of some of these figures in hopes of making it easier to identify them on the map.
+
+## Disclaimer about AI
+
+An important disclaimer about this project is that it is not untouched by the ever present spectre of the modern world, i.e. artificial intelligence. To be clear, I myself have produced the list of figures manually. At no point in that process was AI involved. AI did help me find sources on a few of the specific addresses that I struggled to find on my own. However, for each of those sources I checked them on my own manually before inputting their date. Additionally AI was most prominently involved in two steps in the process. The first was to interpret my list of origins, most of which were of historical places, many of which do not exist today, into machine readable modern addresses. I have tried to manually look over as many of these as I can, in hopes to correct any mistakes the AI may have made. These would then be fed into a geocoding software to help map these locations. If I have missed some, I apologize and take the responsibility onto myself to correct them. The second step where AI was involved was to help in coding some of the elements of the interactive map below. I admittedly am not an expert in coding, and while Leaflet, the package I used to produce the map below is powerful, it is often both tedious and deeply confusing. As such I admit to using AI in helping to write the Leaflet sections of this project, and I hope that my reader will forgive me for this.
+
+```{r}
+library(sf)
+library(readxl)
+library(tidygeocoder)
+library(tidyverse)
+library(mapview)
+library(mapboxapi)
+library(RColorBrewer)
+library(leaflet)
+library(base64enc)
+
+mapviewOptions(basemaps = c("Esri.WorldGrayCanvas","Stadia.AlidadeSmoothDark","OpenStreetMap", "Esri.WorldImagery", "OpenTopoMap"))
+```
+
+```{r import_data}
+setwd("C:/Users/brave/OneDrive/Desktop/Dante Project")
+
+
+hell_data <- read_xlsx("Dante_map_hell_more_houses.xlsx")
+```
+
+```{r }
+# Manually editing modern city location
+hell_data_cleaned <- hell_data |>
+  mutate(
+    `Modern Place` = case_when(
+      Origin == "Camelot" ~ "Carlisle, England, UK",
+      Origin == "Panonia" ~ "Budapest, Hungary",
+      Origin == "Kerioth" ~ "Hebron, Palestine",
+      Origin == "Ioulis" ~ "Kea, Greece",
+      Origin == "Afshana" ~ "Bukhara, Uzbekistan",
+      Origin == "Themiscyra" ~ "Terme, Turkey",
+      Origin == "Miletus" ~ "Didim, Turkey",
+      Origin == "Clazomenae" ~ "Urla, Turkey",
+      Origin == "Ephesus" ~ "Selcuk, Turkey",
+      Origin == "Anazarbus" ~ "Adana Province, Turkey",
+      .default = `Modern Place`
+    )
+  )
+```
+
+```{r city_geocode}
+hell_geocoded <- hell_data_cleaned |> 
+  geocode(address = `Modern Place`, method = "arcgis", full_results = TRUE)
+```
+
+```{r}
+hell_geocoded |>
+  filter(is.na(lat))
+
+```
+
+```{r}
+hell_sf_city <- hell_geocoded |>
+  select(c(Name, Canticle, Placement, Subdivision, Century, `Modern Place`, long, lat)) |>
+  st_as_sf(coords = c("long", "lat"), crs = st_crs("EPSG:4326"))
+
+```
+
+```{r}
+#hell_sf_city |>
+#  mapview()
+```
+
+# People by City
+
+Now onto the good stuff! The actual maps! The first map below shows how many figures Dante mentioned being in Hell are from each city.
+
+```{r grouped_city_map, results='markup'}
+hell_city_grouped <- hell_sf_city |>
+  group_by(geometry, `Modern Place`) |>
+  summarise(n = n())
+
+hell_city_grouped |>
+  mapview(cex = "n", color = "black", col.regions = "red")
+```
+
+```{r local_geocode}
+hell_local_geocoded <- hell_data_cleaned |> 
+  geocode(address = `More Specific Modern Place`, method = "arcgis", full_results = TRUE)
+```
+
+```{r}
+hell_local_geocoded |>
+  filter(is.na(lat)) |>
+  select(Name, Origin, `More Specific Location`, `More Specific Modern Place`, lat, long)
+
+```
+
+```{r}
+hell_local_geocoded_clean <- hell_local_geocoded |>
+  mutate(
+    lat = case_when(
+      Name == "Cleopatra" ~ 31.2067,
+      Name == "Ottaviano degli Ubaldini" ~ 44.0354722222,
+      Name == "Andrea de' Mozzi" ~ 43.765,
+      Name == "Mosca dei Lamberti" ~ 43.770,
+      Name == "Mahomet" ~ 21.425,
+      Name == "Ali ibn Abi Talib" ~ 21.4225,
+      Name == "Reginaldo Scrovegni" ~ 45.4119444444, 
+      Name == "Giovanni di Buiamonte" ~ 43.7689222222,
+      .default = lat
+    ),
+    long = case_when(
+      Name == "Cleopatra" ~ 29.900,
+      Name == "Ottaviano degli Ubaldini" ~ 11.3491388889,
+      Name == "Andrea de' Mozzi" ~ 11.258,
+      Name == "Mosca dei Lamberti" ~ 11.254,
+      Name == "Mahomet" ~ 39.83,
+      Name == "Ali ibn Abi Talib" ~ 39.8261111111,
+      Name == "Reginaldo Scrovegni" ~ 11.8794444444, 
+      Name == "Giovanni di Buiamonte" ~ 11.2564388889,
+      .default = long
+    )
+  )
+```
+
+```{r}
+hell_local_geocoded_clean |>
+  filter(is.na(lat)) |>
+  select(Name, Origin, `More Specific Location`, `More Specific Modern Place`, lat, long)
+
+```
+
+```{r}
+hell_sf_local <- hell_local_geocoded_clean |>
+  select(c(Name, Canticle, Placement, Subdivision, Century, `Modern Place`, `Clergy/Laymen`, Rank, Faction, Cantos, Notes, Sources, long, lat)) |>
+  st_as_sf(coords = c("long", "lat"), crs = st_crs("EPSG:4326"))
+
+```
+
+```{r}
+#hell_sf_local |>
+#  mapview()
+```
+
+```{r results='hide'}
+hell_local_grouped <- hell_sf_local |>
+  group_by(geometry) |>
+  summarise(n = n())
+
+hell_local_grouped |>
+  mapview(cex = "n", color = "black", col.regions = "red", legend = FALSE)
+```
+
+```{r}
+
+# hell_sf_local |>
+#  mapview(
+#    zcol = "Placement",
+#    col.regions = colorRampPalette(brewer.pal(9, "Reds"))(9)
+#  )
+
+```
+
+```{r}
+
+hell_sf_jitter <- hell_sf_local |>
+  mutate(dup_geom = duplicated(geometry) | duplicated(geometry, fromLast = TRUE))
+
+
+hell_sf_jitter <- bind_rows(
+  hell_sf_jitter |> filter(!dup_geom),
+  hell_sf_jitter |> filter(dup_geom) |> st_jitter(amount = 0.0004)
+) |>
+  select(-dup_geom)
+```
+
+```{r}
+
+#  hell_sf_jitter |>
+#  mapview(
+#    zcol = "Placement",
+#    col.regions = colorRampPalette(brewer.pal(9, "Reds"))(9),
+#    label = "Name"
+#  )
+```
+
+```{r}
+hell_city_grouped <- hell_city_grouped |> 
+  sf::st_as_sf() |> 
+  dplyr::ungroup()
+
+mapview(hell_city_grouped, cex = "n")
+
+st_write(hell_sf_jitter, dsn = "hell_sf_jitter.gpkg", append = FALSE)
+st_write(hell_city_grouped, dsn = "hell_city_grouped.gpkg", append = FALSE)
+
+```
+
+# Interactive Map
+
+The following map now includes the more specific addresses of each of the figures, **including** the many that are jittered. Please take that into account as you examine the map more closely.
+
+```{r}
+# --- 1. Color palette (same Reds ramp as your last mapview plot) ---
+n_placement <- length(unique(hell_sf_jitter$Placement))
+
+placement_colors <- colorRampPalette(brewer.pal(9, "Reds"))(n_placement)
+
+pal <- colorFactor(
+  palette = placement_colors,
+  domain  = hell_sf_jitter$Placement
+)
+```
+
+```{r}
+# --- 2. Build a small SVG icon (shape + color) for each point ---
+make_svg_icon <- function(color, shape, size = 10, fill_opacity = 0.7) {
+  half <- size / 2
+  svg <- if (shape == "square") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <rect x="1" y="1" width="%2$d" height="%2$d" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, size - 2, color, fill_opacity)
+  } else if (shape == "circle") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <circle cx="%2$s" cy="%2$s" r="%3$s" fill="%4$s" fill-opacity="%5$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, half - 1, color, fill_opacity)
+  } else {
+    # triangle = default/fallback shape
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <polygon points="%2$s,1 %1$s,%1$s 1,%1$s" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, color, fill_opacity)
+  }
+  paste0("data:image/svg+xml;base64,", base64encode(charToRaw(svg)))
+}
+
+hell_leaflet <- hell_sf_jitter |>
+  mutate(
+    point_color = pal(Placement),
+    point_shape = case_when(
+      `Clergy/Laymen` == "Clergy" ~ "square",
+      `Clergy/Laymen` == "Layman" ~ "circle",     # fixed: was "Laymen"
+      .default = "triangle"
+    ),
+    icon_url = map2_chr(point_color, point_shape, make_svg_icon),
+
+    # Three separate grouping schemes for the three toggle sets
+    group_placement = as.character(Placement),
+    group_clergy = case_when(
+      `Clergy/Laymen` == "Clergy" ~ "Clergy",
+      `Clergy/Laymen` == "Layman" ~ "Layman",
+      .default = "Other"
+    ),
+    group_faction = case_when(
+      Faction == "Guelph"     ~ "Guelph",
+      Faction == "Black Guelph" ~ "Black Guelph",
+      Faction == "White Guelph" ~ "White Guelph",
+      Faction == "Ghibelline" ~ "Ghibelline",
+      .default = "Other"
+    ),
+
+    popup_html = sprintf(
+      "<strong>%s</strong><br>
+       <b>Canticle:</b> %s<br>
+       <b>Placement:</b> %s<br>
+       <b>Subdivision:</b> %s<br>
+       <b>Century:</b> %s<br>
+       <b>Modern Place:</b> %s<br>
+       <b>Clergy/Laymen:</b> %s<br>
+       <b>Rank:</b> %s<br>
+       <b>Faction:</b> %s<br>
+       <b>Cantos:</b> %s",
+      Name, Canticle, Placement, Subdivision, Century,
+      `Modern Place`, `Clergy/Laymen`, Rank, Faction, Cantos
+    )
+  )
+
+icon_size <- 10
+
+icon_set <- icons(
+  iconUrl     = hell_leaflet$icon_url,
+  iconWidth   = icon_size,
+  iconHeight  = icon_size,
+  iconAnchorX = icon_size / 2,
+  iconAnchorY = icon_size / 2
+)
+```
+
+```{r}
+# --- Shape legend (used by Map 2, Map 3, and the tabset versions) ---
+shape_legend_html <- "
+<div style='background: white; padding: 6px 10px; border-radius: 4px; font-size: 13px; line-height: 1.6;'>
+  <strong>Shape</strong><br>
+  <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+  <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+  <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+</div>"
+```
+
+```{r}
+# --- 3. Build the map ---
+## Map 1: toggle by Placement, with combined color + shape legend
+
+placement_levels <- sort(unique(hell_leaflet$group_placement))
+
+# Build the color legend rows to match the Placement palette
+placement_legend_rows <- paste(
+  sprintf(
+    "<i style='background:%s; width:12px; height:12px; display:inline-block; margin-right:6px; border:1px solid black;'></i>%s",
+    pal(placement_levels), placement_levels
+  ),
+  collapse = "<br>"
+)
+
+combined_legend_html <- sprintf("
+<div style='background: white; padding: 8px 12px; border-radius: 4px; font-size: 13px; line-height: 1.6; display: flex; gap: 20px;'>
+  <div>
+    <strong>Placement</strong><br>
+    %s
+  </div>
+  <div>
+    <strong>Shape</strong><br>
+    <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+    <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+    <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+  </div>
+</div>", placement_legend_rows)
+
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_placement
+#  ) |>
+#  addControl(html = combined_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = placement_levels,
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_clergy
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_faction
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+::: panel-tabset
+### Placement
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_placement
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = placement_levels,
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Clergy / Layman
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_clergy
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Faction
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_faction
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Data Table
+
+```{r results='markup'}
+library(DT)
+
+hell_sf_jitter |>
+  st_drop_geometry() |>
+  datatable(
+    options = list(pageLength = 15, scrollX = TRUE),
+    filter  = "top",
+    rownames = FALSE
+  )
+```
+:::

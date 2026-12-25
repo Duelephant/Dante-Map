@@ -1,0 +1,345 @@
+---
+title: "The World of Dante: Hell"
+format:
+  html:
+    toc: true
+    toc-float: true
+    code-fold: true
+    code-tools: true
+    embed-resources: true
+    self-contained: true
+    knitr:
+      opts_chunk:
+        warning: false
+        message: false
+        results: hide
+        echo: false
+---
+
+
+```{r}
+library(sf)
+library(readxl)
+library(tidygeocoder)
+library(tidyverse)
+library(mapview)
+library(mapboxapi)
+library(RColorBrewer)
+library(leaflet)
+library(base64enc)
+
+mapviewOptions(basemaps = c("Esri.WorldGrayCanvas","Stadia.AlidadeSmoothDark","OpenStreetMap", "Esri.WorldImagery", "OpenTopoMap"))
+```
+
+```{r import_data}
+setwd("C:/Users/brave/OneDrive/Desktop/Dante Project")
+
+
+hell_sf_jitter <- st_read("hell_sf_jitter.gpkg")
+hell_city_grouped <- st_read("hell_city_grouped.gpkg")
+```
+
+
+# Interactive Map
+
+Here you see a map depicting the origin of every soul Dante places in Hell. You can find the comprehensive list of these souls in the "The List" tab. 
+
+```{r}
+# --- 1. Color palette (same Reds ramp as your last mapview plot) ---
+n_placement <- length(unique(hell_sf_jitter$Placement))
+
+placement_colors <- colorRampPalette(brewer.pal(9, "Reds"))(n_placement)
+
+pal <- colorFactor(
+  palette = placement_colors,
+  domain  = hell_sf_jitter$Placement
+)
+```
+
+```{r}
+# --- 2. Build a small SVG icon (shape + color) for each point ---
+make_svg_icon <- function(color, shape, size = 10, fill_opacity = 0.7) {
+  half <- size / 2
+  svg <- if (shape == "square") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <rect x="1" y="1" width="%2$d" height="%2$d" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, size - 2, color, fill_opacity)
+  } else if (shape == "circle") {
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <circle cx="%2$s" cy="%2$s" r="%3$s" fill="%4$s" fill-opacity="%5$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, half - 1, color, fill_opacity)
+  } else {
+    # triangle = default/fallback shape
+    sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%1$d" height="%1$d">
+               <polygon points="%2$s,1 %1$s,%1$s 1,%1$s" fill="%3$s" fill-opacity="%4$s" stroke="black" stroke-width="1"/>
+             </svg>', size, half, color, fill_opacity)
+  }
+  paste0("data:image/svg+xml;base64,", base64encode(charToRaw(svg)))
+}
+
+hell_leaflet <- hell_sf_jitter |>
+  mutate(
+    point_color = pal(Placement),
+    point_shape = case_when(
+      `Clergy.Laymen` == "Clergy" ~ "square",
+      `Clergy.Laymen` == "Layman" ~ "circle",     # fixed: was "Laymen"
+      .default = "triangle"
+    ),
+    icon_url = map2_chr(point_color, point_shape, make_svg_icon),
+
+    # Three separate grouping schemes for the three toggle sets
+    group_placement = as.character(Placement),
+    group_clergy = case_when(
+      `Clergy.Laymen` == "Clergy" ~ "Clergy",
+      `Clergy.Laymen` == "Layman" ~ "Layman",
+      .default = "Pagan"
+    ),
+    group_faction = case_when(
+      Faction == "Guelph"     ~ "Guelph",
+      Faction == "Black Guelph" ~ "Guelph",
+      Faction == "White Guelph" ~ "Guelph",
+      Faction == "Ghibelline" ~ "Ghibelline",
+      .default = "Other/NA"
+    ),
+
+    popup_html = sprintf(
+      "<strong>%s</strong><br>
+       <b>Canticle:</b> %s<br>
+       <b>Placement:</b> %s<br>
+       <b>Subdivision:</b> %s<br>
+       <b>Century:</b> %s<br>
+       <b>Modern.Place:</b> %s<br>
+       <b>Clergy.Laymen:</b> %s<br>
+       <b>Rank:</b> %s<br>
+       <b>Faction:</b> %s<br>
+       <b>Cantos:</b> %s",
+      Name, Canticle, Placement, Subdivision, Century,
+      `Modern.Place`, `Clergy.Laymen`, Rank, Faction, Cantos
+    )
+  )
+
+icon_size <- 10
+
+icon_set <- icons(
+  iconUrl     = hell_leaflet$icon_url,
+  iconWidth   = icon_size,
+  iconHeight  = icon_size,
+  iconAnchorX = icon_size / 2,
+  iconAnchorY = icon_size / 2
+)
+```
+
+```{r}
+# --- Shape legend (used by Map 2, Map 3, and the tabset versions) ---
+shape_legend_html <- "
+<div style='background: white; padding: 6px 10px; border-radius: 4px; font-size: 13px; line-height: 1.6;'>
+  <strong>Shape</strong><br>
+  <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+  <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+  <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+</div>"
+```
+
+```{r}
+# --- 3. Build the map ---
+## Map 1: toggle by Placement, with combined color + shape legend
+
+placement_levels <- sort(unique(hell_leaflet$group_placement))
+
+# Build the color legend rows to match the Placement palette
+placement_legend_rows <- paste(
+  sprintf(
+    "<i style='background:%s; width:12px; height:12px; display:inline-block; margin-right:6px; border:1px solid black;'></i>%s",
+    pal(placement_levels), placement_levels
+  ),
+  collapse = "<br>"
+)
+
+combined_legend_html <- sprintf("
+<div style='background: white; padding: 8px 12px; border-radius: 4px; font-size: 13px; line-height: 1.6; display: flex; gap: 20px;'>
+  <div>
+    <strong>Placement</strong><br>
+    %s
+  </div>
+  <div>
+    <strong>Shape</strong><br>
+    <svg width='14' height='14'><rect x='1' y='1' width='12' height='12' fill='gray' stroke='black'/></svg> Clergy<br>
+    <svg width='14' height='14'><circle cx='7' cy='7' r='6' fill='gray' stroke='black'/></svg> Layman<br>
+    <svg width='14' height='14'><polygon points='7,1 13,13 1,13' fill='gray' stroke='black'/></svg> Other
+  </div>
+</div>", placement_legend_rows)
+
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_placement
+#  ) |>
+#  addControl(html = combined_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = placement_levels,
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_clergy
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+```{r}
+#leaflet(hell_leaflet) |>
+#  addProviderTiles("Esri.WorldGrayCanvas") |>
+#  addMarkers(
+#    icon    = icon_set,
+#    label   = ~Name,
+#    popup   = ~popup_html,
+#    group   = ~group_faction
+#  ) |>
+#  addLegend(
+#    pal      = pal,
+#    values   = ~Placement,
+#    title    = "Placement",
+#    position = "bottomright"
+#  ) |>
+#  addControl(html = shape_legend_html, position = "bottomright") |>
+#  addLayersControl(
+#    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+#    options       = layersControlOptions(collapsed = FALSE)
+#  )
+```
+
+::: panel-tabset
+
+### Placement in Hell
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_placement
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = placement_levels,
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Status Relative to Church
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_clergy
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_clergy)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### Party
+
+```{r results='markup'}
+leaflet(hell_leaflet) |>
+  addProviderTiles("Esri.WorldGrayCanvas") |>
+  addMarkers(
+    icon    = icon_set,
+    label   = ~Name,
+    popup   = ~popup_html,
+    group   = ~group_faction
+  ) |>
+  addControl(html = combined_legend_html, position = "bottomleft") |>
+  addLayersControl(
+    overlayGroups = sort(unique(hell_leaflet$group_faction)),
+    options       = layersControlOptions(collapsed = FALSE)
+  )
+```
+
+### The List
+
+```{r results='markup'}
+library(DT)
+
+hell_sf_jitter |>
+  st_drop_geometry() |>
+  datatable(
+    options = list(pageLength = 15, scrollX = TRUE),
+    filter  = "top",
+    rownames = FALSE
+  )
+```
+:::
+
+### People By City
+
+Here you see a map depicting how many souls in Dante's Hell come from different cities and places. 
+
+```{r grouped_city_map, results='markup'}
+
+hell_city_grouped |>
+  mapview(cex = "n", color = "black", col.regions = "red")
+```
+
+## The World of Dante
+
+In 1301, forty-six year old Dante Alighieri found himself exiled from his beloved home city of Florence due to a one of the many partisan civil wars that plagued the city at the turn of the fourteenth century. An angry Dante spent the rest of his life writing his masterwork in which he cast everyone who had wronged him into increasingly elaborate punishments in the depths of hell. This is the traditional story given about Dante’s Divine Comedy, or more specifically his Inferno. A tale that depicts Dante as a small, angry, and petty man whose great work boils down to a spiteful hit list of his enemies. This version of events also has a tendency to shrink in our minds the world which Dante inhabits. Like is all too common in discussions of medieval Europe, this discussion focuses almost exclusively on Dante’s home city and ignores the great breath of the world as Dante would have experienced it. 
+
+Most actual scholarship on Dante seeks to challenge both of these notions. A more complete view of the Divine Comedy shows a far more nuanced understanding of Dante. The best description I can give of the Divine Comedy is as Dante’s genuine attempt to paint as complete a picture of the world he lived in as he could. As much as this includes the cosmology of the afterlife that is staring any reader of the Comedy in the face, the picture in as much detail depicts a map of late medieval Italy not by describing its coastlines and cities, but through the many personages whom Dante presents to us. I hope that with this project I can make that small part of the picture more vivid.
+
+
+## The List
+
+This project began while I was reading the Comedy. I found myself trying to look back and see if I could cross-list the many names encountered and listed by Dante in his travels. Would it be possible to see how Dante treats his partisan allies or enemies, or how class divisions paint his perceptions? Any such analysis would have to start with a comprehensive list of the people Dante describes in his afterlife. However, due to either my lack of skill in searching through the endless woods of Dante scholarship, or due to a true gap I had discovered, I was unable to find such a list. I did find a few places presenting supposed lists, but I found all of these lacking. Most often these would be study guide websites presenting supposed lists of “all the characters in the Divine Comedy” or something to that effect. These lists at worst only include figures Dante explicitly talks to, while omitting the many he and his interlocutors list, and at best include in addition to those a small list of prominent souls, demons, angels, etc. which these study guides had deemed to be of particular importance to a modern student. 
+
+Upon failing to find such a list, I decided to create one of my own, and add into it all the information that I could possibly want about all the figures I was researching. This began with simply including their placement in the afterlife, their origin, and the century they were active, but expanded to include their status, faction, and in some cases their specific home address. 
+
+## The Map
+
+As the project progressed, I continued to be struck by the size of Dante’s world. Dante certainly describes many Florentines, but just as often he depicts other Italians, French, English. However, what is even more fascinating is the many souls that come from Greece, the Middle East, and North Africa, or as in the case of one soul, the philosopher Aviccena as far as modern day Uzbekistan. This picture sometimes depicts the interconnected world of Dante’s political life in the 13th century, but just as often shows the wide range of Dante’s intellectual universe. Many of the souls he lists are pagan philosophers, poets, mythological figures, or kings. Many of whom inspired his work and with whom his Comedy is in constant conversation with. It is to demonstrate both these aspects that I wished to map out the souls Dante encounters, not merely in terms of where they all end up in the afterlife, but also where they were born. 
+
+
+## Methodology
+
+I will start by saying that I do not claim to be a scholar of Dante. Most of the sources for what I have found here are either directly from John Ciardi’s translation and commentary of Dante, Dartmouth’s Dantelab project, Princeton’s Dante World project, or from Wikipedia or Trecanni entries of the figures, their families, their cities, and anything else I found relevant. Specifically when it came to the places of origin of Florentines, I also was helped by Feel Florence’s documentation of the famous plaques which pepper Florence identifying where many of the figures Dante mentioned once lived and died. As such I must clarify my disclaimer that most of my sources were secondary or tertiary. This survey by no means reaches the standards of scholarship that would be expected in an academic paper and as such I ask for forgiveness for any mistakes and ask any reader who wishes to add to this project to reach out and offer help. I would be overjoyed to improve any part of this project.
+It is here that I also admit the impatience present in my publishing this project at this time. I have only completed the first third of what I eventually hope to complete. The figures listed here are only those which Dante places in his hell. This list however does not limit itself solely to the Inferno itself. In one passage in Canto 22 of Paradiso, Dante appends the list of souls in Limbo, and this addition is also included within the maps and tables below.
+The initial source of all the information below was, as I mentioned, John Ciardi’s translation and commentary of the Divine Comedy. I have listed every name as Dante wrote it, as translated by Ciardi. Additionally, I included figures Dante describes but does not name, if Ciradi’s commentary further elucidated who they were. I also included any specific even unnamed individuals mentioned (such as the unnamed Florentine suicide and the unnamed Luccan senator) but omitted crowds that Dante describes without identifying individuals. On a few occasions I turned to the Dante Lab to elucidate a few individuals I could not find in Ciardi.
+For each of the individuals I identified, I then searched them up (most often on Wikipedia or Treccani) to try to find where they were born and lived. When I couldn’t find where they lived I would often default to where their families lived, or where they were most famous. Here is also where I would try to identify whether they were members of the clergy, as well as their rank and faction.
+All of this information was then accumulated into a spreadsheet that would eventually become the List presented here. This admittedly caused certain problems. As in any text, there are strange edge cases which don’t perfectly fit the well organized data. This means that I was forced to sometimes make decisions as to which century to describe someone as being active in when they were split centuries, what faction to put someone in when they changed factions, etc. etc. It is this oversimplification that is part of my earlier point about not being a scholar and this map not being reliable for research purposes.
+Another problem worth noting was that initially for the origin I identified only the city that a given figure was born in, but given the fact that overlapping points are not the most informative on a map, I then tried to research for as many figures as I could more specific locations they would be associated with in their cities. This is most prominent in Florence which has over twenty souls in hell mentioned by Dante (himself a Florentine). Even after this research there were 6 Florentines I could not identify a home in. Additionally there were some Florentines from the same family and thus from the same home, most prominently the Cavalcanti who appear in the Inferno three separate times. In order to resolve this problem, I have been forced to sacrifice accuracy for clarity and randomly jitter the locations of some of these figures in hopes of making it easier to identify them on the map.
+
+## Disclaimer about AI
+
+An important disclaimer about this project is that it is not untouched by the ever present spectre of the modern world, i.e. artificial intelligence. Importantly the compilation of the List itself was done by hand. However, I did use AI (Primarily Claude) in the following ways in this project:
+
++ Searching for sources for some more obscure figures 
++ Translating historical origins into modern addresses for Geocoding
++ Coding parts of the interactive map
